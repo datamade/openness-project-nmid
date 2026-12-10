@@ -1,4 +1,5 @@
 import csv
+import logging
 
 from django.core.management.base import BaseCommand
 from django.utils.crypto import get_random_string
@@ -6,6 +7,8 @@ from django.utils.text import slugify
 from tqdm import tqdm
 
 from camp_fin import models
+
+logger = logging.getLogger(__name__)
 
 
 class Command(BaseCommand):
@@ -60,8 +63,22 @@ class Command(BaseCommand):
                         pacs_created += 1
 
                 else:
+                    # Not every PAC has a state ID, and MemberID/IdNumber
+                    # aren't stable across CFIS exports, so name is the only
+                    # reliable fallback. Warn when it's ambiguous.
+                    matches = models.PAC.objects.filter(name=record["CommitteeName"])
+
                     try:
-                        models.PAC.objects.get(name=record["CommitteeName"])
+                        if not matches.exists():
+                            raise models.PAC.DoesNotExist
+
+                        if matches.count() > 1:
+                            logger.warning(
+                                f"{matches.count()} PACs named '{record['CommitteeName']}' "
+                                "exist. Using the most recently added. Manual review recommended."
+                            )
+
+                        pac = matches.order_by("date_added").last()
                         pacs_linked += 1
 
                     except models.PAC.DoesNotExist:

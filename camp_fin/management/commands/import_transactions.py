@@ -354,18 +354,31 @@ class Command(BaseCommand):
         state_id = record["OrgID"]
 
         try:
-            pac = models.PAC.objects.get(entity__user_id=state_id)
+            pacs = [models.PAC.objects.get(entity__user_id=state_id)]
         except models.PAC.DoesNotExist:
-            try:
-                pac = models.PAC.objects.get(name=record["Committee Name"])
-            except models.PAC.DoesNotExist:
+            # Name isn't always unique; disambiguate below by which PAC has
+            # a matching filing for this reporting period.
+            pacs = list(models.PAC.objects.filter(name=record["Committee Name"]))
+            if not pacs:
                 msg = f"PAC with name {record['Committee Name']} does not exist."
                 self.stderr.write(msg)
                 raise ValueError(msg)
-            else:
+
+        for pac in pacs:
+            try:
+                filing = self._filing_for_pac(pac, record, start_date, end_date)
+            except ValueError:
+                continue
+
+            if not pac.entity.user_id:
                 pac.entity.user_id = state_id
                 pac.entity.save()
 
+            return filing
+
+        raise ValueError
+
+    def _filing_for_pac(self, pac, record, start_date, end_date):
         try:
             # candidate entity
             entity = (

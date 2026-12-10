@@ -1,9 +1,13 @@
+import logging
+
 from django.core.management.base import BaseCommand
 
 from camp_fin import models
 
 from .import_filing import Command as FilingCommand
 from .utils import parse_date
+
+logger = logging.getLogger(__name__)
 
 
 class Command(FilingCommand, BaseCommand):
@@ -29,7 +33,23 @@ class Command(FilingCommand, BaseCommand):
             entity = models.Entity.objects.get(user_id=state_id)
 
         else:
-            entity = models.PAC.objects.get(name=record["CommitteeName"]).entity
+            # MemberID isn't stable across CFIS exports, so name is the only
+            # field shared with the committees file.
+            pacs = models.PAC.objects.filter(name=record["CommitteeName"])
+
+            if not pacs.exists():
+                logger.warning(
+                    f"No PAC named '{record['CommitteeName']}'. Skipping filing: {record}"
+                )
+                return
+
+            if pacs.count() > 1:
+                logger.warning(
+                    f"{pacs.count()} PACs named '{record['CommitteeName']}' and no "
+                    "state ID to disambiguate. Using the most recently added."
+                )
+
+            entity = pacs.order_by("date_added").last().entity
 
         url = f"https://login.cfis.sos.state.nm.us//ReportsOutput//{record['ReportFileName']}"
         final = record["Amended"] == "0" or None
